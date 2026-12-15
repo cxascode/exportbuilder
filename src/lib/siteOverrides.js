@@ -26,11 +26,21 @@ export function getHiddenResourceTypes(overrides, fallbackTypes = DEFAULT_HIDDEN
   return new Set(normalizeTypeList(fallbackTypes));
 }
 
+function normalizeStringMap(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+
+  return value;
+}
+
 export function normalizeSiteOverrides(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return {
       hiddenResourceTypes: [],
       classificationExtras: null,
+      addReadOnlyPermissions: {},
+      addReadWritePermissions: {},
     };
   }
 
@@ -39,5 +49,7 @@ export function normalizeSiteOverrides(value) {
     classificationExtras: value.classificationExtras && typeof value.classificationExtras === 'object'
       ? value.classificationExtras
       : null,
+    addReadOnlyPermissions: normalizeStringMap(value.addReadOnlyPermissions),
+    addReadWritePermissions: normalizeStringMap(value.addReadWritePermissions),
   };
 }
