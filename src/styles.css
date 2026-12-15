@@ -541,7 +541,7 @@ textarea:focus-visible,
   align-items: start;
 }
 
-.grid > .gcCard {
+.grid .gcCard {
   padding: 14px;
 }
 
@@ -805,6 +805,13 @@ textarea:focus-visible,
   border-top: 1px solid var(--gc-border2);
 }
 
+.output-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
 .output-panel--paste {
   grid-column: span 2;
 }
@@ -964,6 +971,26 @@ textarea:focus-visible,
 }
 
 .generated-file + .generated-file { margin-top: 14px; }
+
+.generated-role-warning {
+  margin: 0 0 12px;
+  color: var(--gc-subtle);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.generated-role-toggle-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--gc-text);
+}
+
+.generated-role-detail {
+  margin: 0 0 10px;
+  color: var(--gc-subtle);
+  font-size: 13px;
+  line-height: 1.45;
+}
 
 .generated-file-header {
   display: flex;

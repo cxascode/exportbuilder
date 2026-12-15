@@ -59,6 +59,15 @@ resource "genesyscloud_tf_export" "tf_export" {
 
 Copy the generated block from the app, drop it into your cxascode repo, and adjust from there.
 
+### Generated role (least privilege)
+
+Under **Generated export**, **Generated role** builds scoped `genesyscloud_auth_role` Terraform and Stagehand CSV files for the **selected export**:
+
+- **Managed** resource types (your `include_filter_resources` seeds) get the provider’s full permission set for that type.
+- **First-level dependencies** (the same types suggested for `replace_with_datasource`) get **view/search** only.
+
+Mapping comes from the CX as Code site’s `resource-permissions-json` for the provider version you selected, including `overrides.json` additions. Download `.tf` / `.csv` or copy to clipboard; import CSVs with [Stagehand](https://cxascode.github.io/stagehand).
+
 ## Workspace files
 
 Export and import `exportbuilder-workspace.json` to save exports, switch between catalog versions, and share work with others before committing Terraform.

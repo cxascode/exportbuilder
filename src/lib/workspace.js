@@ -108,7 +108,15 @@ export function buildWorkspace({ exports: exportItems, model }) {
 }
 
 export function downloadJsonFile({ filename, data }) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  downloadTextFile({
+    filename,
+    text: JSON.stringify(data, null, 2),
+    mimeType: 'application/json',
+  });
+}
+
+export function downloadTextFile({ filename, text, mimeType = 'text/plain;charset=utf-8' }) {
+  const blob = new Blob([text], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
 

@@ -23,7 +23,9 @@ import {
   getTfExportDirectory,
   validateExports,
 } from './lib/resourceModel.js';
-import { buildWorkspace, downloadJsonFile, parseWorkspace } from './lib/workspace.js';
+import { buildWorkspace, downloadJsonFile, downloadTextFile, parseWorkspace } from './lib/workspace.js';
+import { buildGeneratedRoles } from './lib/roleModel.js';
+import { buildResourcePermissionsUrl } from './lib/publicDataUrls.js';
 import { getExportResourceCount, parseIncludeFilterResourcesText, parsePastedResourceTypes } from './lib/includeFilterParser.js';
 import {
   createFilterBuilderRow,
@@ -58,6 +60,12 @@ const HOME_URL = `${SITE_ORIGIN}/`;
 
 const TF_EXPORT_MODE_EXPORT = 'export';
 const TF_EXPORT_MODE_EXPORT_STATE = 'exportstate';
+
+const ROLE_ARTIFACT_MODE_TF = 'tf';
+const ROLE_ARTIFACT_MODE_CSV = 'csv';
+
+const ROLE_PRIVILEGE_MODE_READ_WRITE = 'readWrite';
+const ROLE_PRIVILEGE_MODE_READ_ONLY = 'readOnly';
 
 function escapeHclString(value) {
   return String(value || '')
@@ -144,10 +152,16 @@ export default function App() {
   const [selectedQuery, setSelectedQuery] = useState('');
   const [copyState, setCopyState] = useState('idle');
   const [tfExportMode, setTfExportMode] = useState(TF_EXPORT_MODE_EXPORT);
+  const [roleArtifactMode, setRoleArtifactMode] = useState(ROLE_ARTIFACT_MODE_TF);
+  const [rolePrivilegeMode, setRolePrivilegeMode] = useState(ROLE_PRIVILEGE_MODE_READ_WRITE);
+  const [resourcePermissionsDocument, setResourcePermissionsDocument] = useState(null);
+  const [resourcePermissionsError, setResourcePermissionsError] = useState(null);
+  const [resourcePermissionsLoading, setResourcePermissionsLoading] = useState(false);
   const importRef = useRef(null);
   const versionDropdownRef = useRef(null);
   const selectedCatalogVersionRef = useRef(selectedCatalogVersion);
   const catalogLoadIdRef = useRef(0);
+  const permissionsLoadIdRef = useRef(0);
   const allResources = resourceCatalog.resourceTypes;
   const exportableResources = useMemo(
     () => resolveExportableResourceTypes(allResources, resourceClassification, siteOverrides),
@@ -349,6 +363,72 @@ export default function App() {
     return () => controller.abort();
   }, [selectedCatalogVersion, siteOverrides]);
 
+  const newestListedRelease = useMemo(
+    () => getNewestListedRelease(catalogVersionOptions),
+    [catalogVersionOptions],
+  );
+
+  const tfExportProviderVersion = selectedCatalogVersion === LATEST_DEPENDENCY_TREE_VERSION
+    ? newestListedRelease
+    : selectedCatalogVersion;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const versionsToTry = [...new Set(
+      [tfExportProviderVersion, newestListedRelease].filter(Boolean),
+    )];
+
+    async function loadResourcePermissions() {
+      if (versionsToTry.length === 0) {
+        setResourcePermissionsDocument(null);
+        setResourcePermissionsError('No provider version selected for permission mapping.');
+        return;
+      }
+
+      setResourcePermissionsLoading(true);
+      setResourcePermissionsError(null);
+
+      let lastError = null;
+
+      for (const version of versionsToTry) {
+        try {
+          const response = await fetch(buildResourcePermissionsUrl(version), {
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+
+          if (!response.ok) {
+            throw new Error(`Resource permissions request failed: ${response.status}`);
+          }
+
+          const document = await response.json();
+          if (loadId !== permissionsLoadIdRef.current) return;
+
+          setResourcePermissionsDocument(document);
+          setResourcePermissionsError(null);
+          setResourcePermissionsLoading(false);
+          return;
+        } catch (error) {
+          if (error.name === 'AbortError') return;
+          lastError = error;
+        }
+      }
+
+      if (controller.signal.aborted) return;
+
+      setResourcePermissionsDocument(null);
+      setResourcePermissionsError(lastError?.message || 'Unable to load resource permissions.');
+      setResourcePermissionsLoading(false);
+    }
+
+    const loadId = permissionsLoadIdRef.current + 1;
+    permissionsLoadIdRef.current = loadId;
+
+    loadResourcePermissions();
+
+    return () => controller.abort();
+  }, [tfExportProviderVersion, newestListedRelease]);
+
   const selectedExport = exports.find(exportItem => exportItem.id === selectedExportId) || exports[0] || buildDefaultExport();
   const selectedExportMode = selectedExport.mode === 'paste'
     ? 'paste'
@@ -358,10 +438,6 @@ export default function App() {
   const catalogExports = useMemo(
     () => exports.filter(exportItem => exportItem.mode === 'catalog'),
     [exports],
-  );
-  const newestListedRelease = useMemo(
-    () => getNewestListedRelease(catalogVersionOptions),
-    [catalogVersionOptions],
   );
   const selectedExportResources = getExportResources(selectedExport);
   const filteredSelectedExportResources = selectedExportResources.filter(resource => resource.includes(selectedQuery));
@@ -463,9 +539,23 @@ export default function App() {
     return model.exports.find(item => item.name === selectedExport.name) || model.exports[0] || null;
   }, [model.exports, selectedExport.name]);
 
-  const tfExportProviderVersion = selectedCatalogVersion === LATEST_DEPENDENCY_TREE_VERSION
-    ? newestListedRelease
-    : selectedCatalogVersion;
+  const hasManagedResourcesForRole = (selectedGeneratedExport?.primaryResourceTypes?.length ?? 0) > 0;
+
+  const generatedRoles = useMemo(() => {
+    if (!selectedGeneratedExport || !resourcePermissionsDocument) return null;
+
+    return buildGeneratedRoles({
+      exportItem: selectedGeneratedExport,
+      permissionsDocument: resourcePermissionsDocument,
+      permissionOverrides: siteOverrides,
+      providerVersion: tfExportProviderVersion,
+    });
+  }, [
+    resourcePermissionsDocument,
+    selectedGeneratedExport,
+    siteOverrides,
+    tfExportProviderVersion,
+  ]);
 
   const mainTfTemplate = useMemo(() => {
     return model.exports
@@ -1046,7 +1136,8 @@ export default function App() {
         </section>
         </> : null}
 
-        <section className={selectedExportMode === 'paste' || selectedExportMode === 'builder' ? 'gcCard output output-panel--paste' : 'gcCard output'}>
+        <div className={selectedExportMode === 'paste' || selectedExportMode === 'builder' ? 'output-stack output-panel--paste' : 'output-stack'}>
+        <section className="gcCard output">
           <div className="section-title">
             <div>
               <h2>Generated export</h2>
@@ -1099,6 +1190,119 @@ export default function App() {
             <pre>{mainTfTemplate}</pre>
           </div>
         </section>
+
+        {hasManagedResourcesForRole ? <section className="gcCard output">
+          <div className="section-title">
+            <div>
+              <h2>Generated role</h2>
+              <p>Generate least-privilege role including permissions for dependencies.</p>
+            </div>
+          </div>
+
+          {resourcePermissionsLoading && <p className="empty">Loading permission mapping…</p>}
+          {!resourcePermissionsLoading && resourcePermissionsError && (
+            <p className="empty">Unable to generate roles: {resourcePermissionsError}</p>
+          )}
+
+          {generatedRoles?.missingResourceTypes?.length > 0 && (
+            <p className="generated-role-warning">
+              No permission mapping for:{' '}
+              {generatedRoles.missingResourceTypes.map((type, index) => (
+                <span key={type}>
+                  {index > 0 ? ', ' : ''}
+                  <code>{type}</code>
+                </span>
+              ))}
+            </p>
+          )}
+
+          {generatedRoles && (() => {
+            const isReadOnlyRole = rolePrivilegeMode === ROLE_PRIVILEGE_MODE_READ_ONLY;
+            const activeRoleArtifact = isReadOnlyRole
+              ? generatedRoles.readOnly
+              : generatedRoles.readWrite;
+            const activeRoleFile = roleArtifactMode === ROLE_ARTIFACT_MODE_CSV
+              ? { suffix: 'csv', mimeType: 'text/csv;charset=utf-8', text: activeRoleArtifact.csv }
+              : { suffix: 'tf', mimeType: 'text/plain;charset=utf-8', text: activeRoleArtifact.tf };
+            const activeFilename = `${activeRoleArtifact.filenameBase}.${activeRoleFile.suffix}`;
+
+            return <div className="generated-file">
+              <div className="generated-file-header">
+                <div className="generated-file-header__start">
+                  <h3>Role</h3>
+                  <div
+                    className="gcSegmentedControl gcSegmentedControl--text"
+                    role="radiogroup"
+                    aria-label="Role privilege"
+                  >
+                    <button
+                      type="button"
+                      className="gcSegmentedControl__option"
+                      role="radio"
+                      aria-checked={rolePrivilegeMode === ROLE_PRIVILEGE_MODE_READ_WRITE}
+                      onClick={() => setRolePrivilegeMode(ROLE_PRIVILEGE_MODE_READ_WRITE)}
+                    >
+                      Read/Write
+                    </button>
+                    <button
+                      type="button"
+                      className="gcSegmentedControl__option"
+                      role="radio"
+                      aria-checked={rolePrivilegeMode === ROLE_PRIVILEGE_MODE_READ_ONLY}
+                      onClick={() => setRolePrivilegeMode(ROLE_PRIVILEGE_MODE_READ_ONLY)}
+                    >
+                      Read-only
+                    </button>
+                  </div>
+                  <span className="generated-role-toggle-label">Format</span>
+                  <div
+                    className="gcSegmentedControl gcSegmentedControl--text"
+                    role="radiogroup"
+                    aria-label="Role file format"
+                  >
+                    <button
+                      type="button"
+                      className="gcSegmentedControl__option"
+                      role="radio"
+                      aria-checked={roleArtifactMode === ROLE_ARTIFACT_MODE_TF}
+                      onClick={() => setRoleArtifactMode(ROLE_ARTIFACT_MODE_TF)}
+                    >
+                      .tf
+                    </button>
+                    <button
+                      type="button"
+                      className="gcSegmentedControl__option"
+                      role="radio"
+                      aria-checked={roleArtifactMode === ROLE_ARTIFACT_MODE_CSV}
+                      onClick={() => setRoleArtifactMode(ROLE_ARTIFACT_MODE_CSV)}
+                    >
+                      .csv
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="gcCopyButton"
+                  onClick={() => downloadTextFile({
+                    filename: activeFilename,
+                    text: activeRoleFile.text,
+                    mimeType: activeRoleFile.mimeType,
+                  })}
+                >
+                  Download
+                </button>
+              </div>
+              <p className="generated-role-detail">
+                {activeRoleArtifact.policyCount} permission {activeRoleArtifact.policyCount === 1 ? 'policy' : 'policies'}
+                {roleArtifactMode === ROLE_ARTIFACT_MODE_CSV
+                  ? <> — import with <a href="https://cxascode.github.io/stagehand" target="_blank" rel="noreferrer">Stagehand</a></>
+                  : ' — use in Terraform'}
+                .
+              </p>
+            </div>;
+          })()}
+        </section> : null}
+        </div>
       </div>
     </main>
   </div>;
